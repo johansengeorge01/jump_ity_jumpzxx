@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Gem Grove Adventure</title>
+<style>
+  body {
+    margin: 0;
+    background: #5db7ff;
+    overflow: hidden;
+    font-family: Arial, sans-serif;
+  }
+
+  canvas {
+    display: block;
+    margin: auto;
+    background: linear-gradient(#6ec6ff, #c8f3ff);
+    image-rendering: pixelated;
+  }
+
+  #menu {
+    position: fixed;
+    inset: 0;
+    background: linear-gradient(#62bfff, #b8f1ff);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: white;
+    text-shadow: 3px 3px 0 #222;
+    z-index: 5;
+  }
+
+  #menu h1 {
+    font-size: 56px;
+    margin-bottom: 20px;
+  }
+
+  .btn {
+    font-size: 26px;
+    padding: 14px 34px;
+    margin: 8px;
+    border: 4px solid white;
+    background: #ff7043;
+    color: white;
+    cursor: pointer;
+    box-shadow: 4px 4px 0 #222;
+  }
+
+  .btn:hover {
+    background: #ff9b42;
+  }
+
+  #controls {
+    font-size: 18px;
+    margin-top: 25px;
+    max-width: 780px;
+    text-align: center;
+    line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+
+<div id="menu">
+  <h1>Gem Grove Adventure</h1>
+  <button class="btn" onclick="startGame(1)">1 Player</button>
+  <button class="btn" onclick="startGame(2)">2 Players</button>
+  <button class="btn" onclick="startGame(3)">3 Players</button>
+  <button class="btn" onclick="startGame(4)">4 Players</button>
+
+  <div id="controls">
+    P1: A/D move, W jump<br>
+    P2: ←/→ move, ↑ jump<br>
+    P3: J/L move, I jump<br>
+    P4: F/H move, T jump<br><br>
+    10 levels. The map auto-scrolls. You cannot go backward. Press SPACE to restart after game over.
+  </div>
+</div>
+
+<canvas id="game" width="960" height="540"></canvas>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+const keys = {};
+
+window.addEventListener("keydown", e => {
+  keys[e.key.toLowerCase()] = true;
+
+  if (e.code === "Space" && gameOver) {
+    startGame(selectedPlayerCount);
+  }
+
+  if (e.code === "Space" && levelComplete) {
+    nextLevel();
+  }
+});
+
+window.addEventListener("keyup", e => {
+  keys[e.key.toLowerCase()] = false;
+});
+
+let activePlayers = 1;
+let selectedPlayerCount = 1;
+let cameraX = 0;
+let gameStarted = false;
+let gameWon = false;
+let gameOver = false;
+let levelComplete = false;
+let currentLevel = 1;
+
+const gravity = 0.65;
+const groundY = 485;
+
+let autoScrollSpeed = 1.15;
+let platforms = [];
+let enemies = [];
+let gems = [];
+let flag = {};
+let levelEndX = 3950;
+
+const playerOptions = [
+  {
+    name: "P1",
+    color: "#ffdf5d",
+    hat: "#ff7043",
+    x: 80,
+    controls: { left: "a", right: "d", jump: "w" }
+  },
+  {
+    name: "P2",
+    color: "#7df58a",
+    hat: "#2b78ff",
+    x: 115,
+    controls: { left: "arrowleft", right: "arrowright", jump: "arrowup" }
+  },
+  {
+    name: "P3",
+    color: "#ff9ee7",
+    hat: "#9b42ff",
+    x: 150,
+    controls: { left: "j", right: "l", jump: "i" }
+  },
+  {
+    name: "P4",
+    color: "#ffa64d",
+    hat: "#15aabf",
+    x: 185,
+    controls: { left: "f", right: "h", jump: "t" }
+  }
+];
+
+let players = [];
+
+function buildLevel(level) {
+  platforms = [];
+  enemies = [];
+  gems = [];
+
+  cameraX = 0;
+  levelComplete = false;
+
+  autoScrollSpeed = 1.0 + level * 0.08;
+  levelEndX = 3500 + level * 350;
+
+  let x = 0;
+
+  while (x < levelEndX) {
+    let groundWidth = 620 - level * 18;
+    if (groundWidth < 420) groundWidth = 420;
+
+    let gap = 85 + level * 4;
+    if (gap > 135) gap = 135;
+
+    platforms.push({
+      x: x,
+      y: groundY,
+      w: groundWidth,
+      h: 55
+    });
+
+    x += groundWidth + gap;
+  }
+
+  for (let i = 0; i < 8 + level; i++) {
+    let px = 300 + i * 360 + (i % 2) * 70;
+    let py = 390 - (i % 3) * 45;
+
+    platforms.push({
+      x: px,
+      y: py,
+      w: 130 + level * 4,
+      h: 28
+    });
+
+    gems.push({
+      x: px + 45,
+      y: py - 40,
+      got: false
+    });
+  }
+
+  for (let i = 0; i < 5 + level; i++) {
+    let ex = 430 + i * 520;
+    enemies.push({
+      x: ex,
+      y: 450,
+      w: 36,
+      h: 30,
+      vx: 1.0 + level * 0.13,
+      min: ex - 100,
+      max: ex + 190,
+      alive: true
+    });
+  }
+
+  for (let i = 0; i < 6 + level; i++) {
+    gems.push({
+      x: 250 + i * 430,
+      y: 435,
+      got: false
+    });
+  }
+
+  flag = {
+    x: levelEndX,
+    y: 335,
+    w: 20,
+    h: 150
+  };
+}
+
+function startGame(count) {
+  selectedPlayerCount = count;
+  activePlayers = count;
+
+  document.getElementById("menu").style.display = "none";
+
+  currentLevel = 1;
+  gameStarted = true;
+  gameWon = false;
+  gameOver = false;
+  levelComplete = false;
+
+  players = [];
+
+  for (let i = 0; i < activePlayers; i++) {
+    players.push({
+      ...playerOptions[i],
+      y: 300,
+      w: 34,
+      h: 46,
+      vx: 0,
+      vy: 0,
+      speed: 4.2,
+      jump: 13.2,
+      grounded: false,
+      lives: 3,
+      score: 0,
+      alive: true,
+      won: false,
+      invincibleTimer: 0
+    });
+  }
+
+  buildLevel(currentLevel);
+}
+
+function nextLevel() {
+  currentLevel++;
+
+  if (currentLevel > 10) {
+    gameWon = true;
+    levelComplete = false;
+    return;
+  }
+
+  buildLevel(currentLevel);
+
+  for (let i = 0; i < players.length; i++) {
+    let base = playerOptions[i];
+
+    players[i].x = base.x;
+    players[i].y = 300;
+    players[i].vx = 0;
+    players[i].vy = 0;
+    players[i].grounded = false;
+    players[i].alive = players[i].lives > 0;
+    players[i].won = false;
+    players[i].invincibleTimer = 120;
+  }
+}
+
+function respawnPlayer(p) {
+  p.lives--;
+
+  if (p.lives <= 0) {
+    p.alive = false;
+    return;
+  }
+
+  p.x = cameraX + canvas.width / 2 - p.w / 2;
+  p.y = groundY - p.h;
+  p.vx = 0;
+  p.vy = 0;
+  p.grounded = true;
+  p.invincibleTimer = 120;
+}
+
+function rectsTouch(a, b) {
+  return (
+    a.x < b.x + b.w &&
+    a.x + a.w > b.x &&
+    a.y < b.y + b.h &&
+    a.y + a.h > b.y
+  );
+}
+
+function updatePlayer(p) {
+  if (!p.alive || p.won || gameOver || levelComplete) return;
+
+  if (p.invincibleTimer > 0) {
+    p.invincibleTimer--;
+  }
+
+  p.vx = 0;
+
+  if (keys[p.controls.left]) p.vx = -p.speed;
+  if (keys[p.controls.right]) p.vx = p.speed;
+
+  if ((keys[p.controls.jump] || keys[" "]) && p.grounded) {
+    p.vy = -p.jump;
+    p.grounded = false;
+  }
+
+  p.vy += gravity;
+  p.x += p.vx;
+  p.y += p.vy;
+  p.grounded = false;
+
+  for (let plat of platforms) {
+    if (rectsTouch(p, plat)) {
+      if (p.vy > 0 && p.y + p.h - p.vy <= plat.y) {
+        p.y = plat.y - p.h;
+        p.vy = 0;
+        p.grounded = true;
+      }
+    }
+  }
+
+  if (p.y > 650) {
+    respawnPlayer(p);
+    return;
+  }
+
+  for (let gem of gems) {
+    if (!gem.got && rectsTouch(p, {x: gem.x, y: gem.y, w: 22, h: 22})) {
+      gem.got = true;
+      p.score += 10;
+    }
+  }
+
+  for (let e of enemies) {
+    if (!e.alive || p.invincibleTimer > 0) continue;
+
+    if (rectsTouch(p, e)) {
+      if (p.vy > 0 && p.y + p.h - p.vy < e.y + 12) {
+        e.alive = false;
+        p.vy = -9;
+        p.score += 25;
+      } else {
+        respawnPlayer(p);
+        return;
+      }
+    }
+  }
+
+  if (rectsTouch(p, flag)) {
+    p.won = true;
+    p.score += 100;
+  }
+}
+
+function keepPlayersOnScreen() {
+  for (let p of players) {
+    if (!p.alive || p.won) continue;
+
+    const leftScreenEdge = cameraX + 10;
+    const rightScreenEdge = cameraX + canvas.width - p.w - 10;
+
+    if (p.x < leftScreenEdge) {
+      p.x = leftScreenEdge;
+    }
+
+    if (p.x > rightScreenEdge) {
+      p.x = rightScreenEdge;
+    }
+  }
+}
+
+function updateCamera() {
+  cameraX += autoScrollSpeed;
+
+  for (let p of players) {
+    if (!p.alive || p.won) continue;
+
+    const playerScreenX = p.x - cameraX;
+    const pushPoint = canvas.width * 0.65;
+
+    if (playerScreenX > pushPoint) {
+      cameraX = p.x - pushPoint;
+    }
+  }
+
+  if (cameraX < 0) cameraX = 0;
+
+  keepPlayersOnScreen();
+}
+
+function update() {
+  if (!gameStarted || gameWon || gameOver || levelComplete) return;
+
+  for (let e of enemies) {
+    if (!e.alive) continue;
+
+    e.x += e.vx;
+
+    if (e.x < e.min || e.x > e.max) {
+      e.vx *= -1;
+    }
+  }
+
+  for (let p of players) {
+    updatePlayer(p);
+  }
+
+  updateCamera();
+
+  if (players.length > 0 && players.every(p => p.won || !p.alive)) {
+    if (players.some(p => p.won)) {
+      levelComplete = true;
+    } else {
+      gameOver = true;
+    }
+  }
+}
+
+function drawBackground() {
+  let skyColor = currentLevel % 2 === 0 ? "#5cb8ff" : "#6ec6ff";
+
+  ctx.fillStyle = skyColor;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = "#fff5a8";
+  ctx.beginPath();
+  ctx.arc(820, 80, 45, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  for (let i = 0; i < 7; i++) {
+    let x = (i * 420 - cameraX * 0.3) % 1200;
+    if (x < -200) x += 1200;
+
+    ctx.beginPath();
+    ctx.arc(x, 110 + i % 2 * 40, 28, 0, Math.PI * 2);
+    ctx.arc(x + 32, 105 + i % 2 * 40, 34, 0, Math.PI * 2);
+    ctx.arc(x + 70, 112 + i % 2 * 40, 26, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = "#54c45e";
+  for (let i = 0; i < 12; i++) {
+    let x = i * 520 - cameraX * 0.15;
+    ctx.beginPath();
+    ctx.moveTo(x, 485);
+    ctx.lineTo(x + 180, 250);
+    ctx.lineTo(x + 360, 485);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+function drawPlatform(p) {
+  const x = p.x - cameraX;
+
+  ctx.fillStyle = "#8b4a24";
+  ctx.fillRect(x, p.y, p.w, p.h);
+
+  ctx.fillStyle = "#36b43a";
+  ctx.fillRect(x, p.y, p.w, 12);
+
+  ctx.fillStyle = "#6b351b";
+  for (let i = 0; i < p.w; i += 40) {
+    ctx.fillRect(x + i, p.y + 22, 24, 8);
+  }
+}
+
+function drawGem(g) {
+  if (g.got) return;
+
+  const x = g.x - cameraX;
+  const y = g.y;
+
+  ctx.fillStyle = "#8affff";
+  ctx.beginPath();
+  ctx.moveTo(x + 11, y);
+  ctx.lineTo(x + 22, y + 11);
+  ctx.lineTo(x + 11, y + 22);
+  ctx.lineTo(x, y + 11);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = "white";
+  ctx.stroke();
+}
+
+function drawEnemy(e) {
+  if (!e.alive) return;
+
+  const x = e.x - cameraX;
+  const y = e.y;
+
+  ctx.fillStyle = "#7b3cff";
+  ctx.fillRect(x, y + 8, e.w, e.h - 8);
+
+  ctx.fillStyle = "#4b1d99";
+  ctx.fillRect(x + 6, y, e.w - 12, 14);
+
+  ctx.fillStyle = "white";
+  ctx.fillRect(x + 8, y + 12, 7, 7);
+  ctx.fillRect(x + 22, y + 12, 7, 7);
+
+  ctx.fillStyle = "black";
+  ctx.fillRect(x + 10, y + 14, 3, 3);
+  ctx.fillRect(x + 24, y + 14, 3, 3);
+}
+
+function drawPlayer(p) {
+  if (!p.alive) return;
+
+  if (p.invincibleTimer > 0 && Math.floor(p.invincibleTimer / 8) % 2 === 0) {
+    return;
+  }
+
+  const x = p.x - cameraX;
+  const y = p.y;
+
+  ctx.fillStyle = p.color;
+  ctx.fillRect(x, y + 10, p.w, p.h - 10);
+
+  ctx.fillStyle = p.hat;
+  ctx.fillRect(x + 4, y, p.w - 8, 16);
+
+  ctx.fillStyle = "#3a2b1f";
+  ctx.fillRect(x + 8, y + 18, 7, 7);
+  ctx.fillRect(x + 22, y + 18, 7, 7);
+
+  ctx.fillStyle = "#2b78ff";
+  ctx.fillRect(x + 6, y + 30, 22, 16);
+
+  ctx.fillStyle = "#222";
+  ctx.fillRect(x + 4, y + 42, 10, 7);
+  ctx.fillRect(x + 21, y + 42, 10, 7);
+
+  ctx.fillStyle = "white";
+  ctx.font = "14px Arial";
+  ctx.fillText(p.name, x + 5, y - 8);
+}
+
+function drawFlag() {
+  const x = flag.x - cameraX;
+
+  ctx.fillStyle = "#222";
+  ctx.fillRect(x, flag.y, flag.w, flag.h);
+
+  ctx.fillStyle = "#ffdf5d";
+  ctx.fillRect(x + 20, flag.y, 75, 45);
+
+  ctx.fillStyle = "#ff7043";
+  ctx.fillRect(x + 20, flag.y + 45, 55, 20);
+}
+
+function drawUI() {
+  ctx.fillStyle = "white";
+  ctx.font = "20px Arial";
+
+  ctx.fillText(`Level ${currentLevel} / 10`, 20, 28);
+
+  let y = 56;
+  for (let p of players) {
+    ctx.fillText(`${p.name} Score: ${p.score} | Lives: ${p.lives} ${p.won ? "✓" : ""} ${!p.alive ? "OUT" : ""}`, 20, y);
+    y += 26;
+  }
+
+  if (levelComplete) {
+    ctx.fillStyle = "rgba(0,0,0,0.65)";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.fillStyle = "white";
+    ctx.font = "52px Arial";
+    ctx.fillText(`Level ${currentLevel} Complete!`, 230, 240);
+
+    ctx.font = "24px Arial";
+    ctx.fillText("Press SPACE for next level", 340, 295);
+  }
+
+  if (gameWon) {
+    ctx.fillStyle = "rgba(0,0,0,0.65)";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.fillStyle = "white";
+    ctx.font = "52px Arial";
+    ctx.fillText("You Beat All 10 Levels!", 210, 240);
+
+    ctx.font = "24px Arial";
+    ctx.fillText("Refresh or press SPACE after game over to play again", 245, 295);
+  }
+
+  if (gameOver) {
+    ctx.fillStyle = "rgba(0,0,0,0.65)";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.fillStyle = "white";
+    ctx.font = "52px Arial";
+    ctx.fillText("Game Over", 355, 240);
+
+    ctx.font = "24px Arial";
+    ctx.fillText("Press SPACE to restart", 350, 300);
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  drawBackground();
+
+  for (let p of platforms) drawPlatform(p);
+  for (let g of gems) drawGem(g);
+  for (let e of enemies) drawEnemy(e);
+
+  drawFlag();
+
+  for (let p of players) drawPlayer(p);
+
+  drawUI();
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+
+</body>
+</html>
